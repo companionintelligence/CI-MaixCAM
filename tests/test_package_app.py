@@ -22,6 +22,27 @@ from package_app import PackageError  # noqa: E402
 needs_3_10 = unittest.skipIf(sys.version_info < (3, 10), "the import check needs Python 3.10")
 
 
+def git_env():
+    # Never the repository a calling git hook may point at.
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
+def app_sources():
+    """What belongs to the app under src/: the files git tracks, or in a copy without git the code."""
+    src = ROOT / "src"
+    if (ROOT / ".git").exists():
+        listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "src"],
+                                check=True, capture_output=True, env=git_env()).stdout
+        names = [os.fsdecode(name)[len("src/"):] for name in listed.split(b"\0") if name]
+    else:
+        names = [path.relative_to(src).as_posix() for path in src.rglob("*.py")] + ["app.yaml"]
+    # Hidden files, bytecode and what `maixtool release` run inside src/ leaves in dist/ stay out,
+    # and so does a tracked file that has been deleted.
+    return {name for name in names
+            if not any(part.startswith(".") or part in ("__pycache__", "dist") for part in name.split("/"))
+            and not name.endswith((".pyc", ".pyo")) and (src / name).is_file()}
+
+
 class TempDirTestCase(unittest.TestCase):
     def temp_dir(self):
         path = Path(tempfile.mkdtemp())
@@ -42,13 +63,12 @@ class TestThisTree(TempDirTestCase):
 
     def test_zip_holds_the_sources_and_license_under_the_app_id(self):
         app_id = package_app.read_manifest(ROOT)["id"]
-        # `maixtool release` run inside src/ leaves src/dist/ behind; that is not a source.
-        sources = {p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src").rglob("*.py")
-                   if "dist" not in p.relative_to(ROOT / "src").parts}
+        sources = app_sources()
+        self.assertLessEqual({"main.py", "app.yaml"}, sources)
         with zipfile.ZipFile(package_app.build(ROOT, self.temp_dir())) as archive:
             self.assertEqual(
                 set(archive.namelist()),
-                {f"{app_id}/{name}" for name in sources | {"app.yaml", "LICENSE.md"}},
+                {f"{app_id}/{name}" for name in sources | {"LICENSE.md"}},
             )
             self.assertEqual(archive.read(f"{app_id}/main.py"), (ROOT / "src" / "main.py").read_bytes())
 
@@ -68,7 +88,12 @@ class TestRefusals(TempDirTestCase):
 
     def setUp(self):
         self.root = self.temp_dir()
-        shutil.copytree(ROOT / "src", self.root / "src", ignore=shutil.ignore_patterns("__pycache__"))
+        # Code and the manifest only: such a copy passes the rule for a tree without git,
+        # whatever assets the real src/ tracks.
+        for path in [ROOT / "src" / "app.yaml", *(ROOT / "src").rglob("*.py")]:
+            copy = self.root / path.relative_to(ROOT)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(path, copy)
         for name in ("CHANGELOG.md", "LICENSE.md", "requirements.txt"):
             shutil.copy(ROOT / name, self.root / name)
         self.version = package_app.check_versions(self.root)
@@ -85,9 +110,8 @@ class TestRefusals(TempDirTestCase):
         path.write_text(text, encoding="utf-8")
 
     def git(self, *args):
-        # Never the repository a calling git hook may point at: only the throwaway copy.
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, env=env)
+        # Only the throwaway copy.
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, env=git_env())
 
     def test_another_requested_version(self):
         for expected in ("9.9.9", f"v{self.version}", ""):
@@ -132,6 +156,13 @@ class TestRefusals(TempDirTestCase):
                 r"git does not track.*\n  src/companion_config\.json\n  src/local_notes\.py"
                 r"\n  src/logs/session\.jsonl$"):
             package_app.package_files(self.root)
+
+    def test_a_checkout_ships_the_assets_it_tracks(self):
+        self.write("src/assets/icon.png", "png")
+        self.git("init", "-q")
+        self.git("add", "-f", "src")
+        names = [name for name, _ in package_app.package_files(self.root)]
+        self.assertIn("assets/icon.png", names)
 
     def test_without_git_only_code_and_the_manifest_ship(self):
         package_app.package_files(self.root)
