@@ -186,6 +186,12 @@ class Config:
             if os.path.exists(self.config_path):
                 with open(self.config_path, 'r') as f:
                     loaded_config = json.load(f)
+                    # app.version describes the installed code, it is not a
+                    # setting. The file holds whatever version first saved it,
+                    # which would pin an upgraded device to that number
+                    saved_app = loaded_config.get("app")
+                    if isinstance(saved_app, dict):
+                        saved_app.pop("version", None)
                     # Fold an older build's duplicate enabled-state records
                     # into model_states before anything reads them
                     migrate_model_states(loaded_config)

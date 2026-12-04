@@ -16,7 +16,7 @@ inside `ai_models`, and is the single source of truth for which models run
 | Key | Default | Notes |
 |---|---|---|
 | `name` | `"Companion Capture"` | |
-| `version` | `"1.0.0"` | Stamped into every session's metadata |
+| `version` | the installed release | Stamped into every session's metadata. Comes from the app: a value in the file is ignored |
 | `debug` | `false` | Not currently read anywhere |
 | `log_level` | `"INFO"` | Not currently read anywhere |
 

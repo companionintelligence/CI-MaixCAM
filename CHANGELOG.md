@@ -15,6 +15,11 @@
 - The packaged zip keeps its files under `ci.companion_capture/`. The hand-built 1.2.0 zip had
   them at the root.
 
+### Fixed
+
+- An upgraded device no longer keeps stamping sessions with the version that first saved its
+  config file: `app.version` now comes from the installed app.
+
 ## 1.2.0 - 2026-09-28
 
 Implements PROJECT_PLAN.MD steps 5-19: real on-device AI detectors,
