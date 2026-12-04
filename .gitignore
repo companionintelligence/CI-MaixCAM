@@ -1,6 +1,9 @@
 # Python bytecode — compiled output of the .py sources sitting next to it, and
 # specific to the CPython that produced it. Nothing here reads it: the device
-# runtime is MaixPy's CPython 3.11, and the repo has no packaging or deploy step
-# that would carry bytecode onto a MaixCAM.
+# runtime is MaixPy's CPython 3.11, and scripts/package_app.py leaves it out of
+# the app package.
 __pycache__/
 *.py[cod]
+
+# App packages from scripts/package_app.py, and from `maixtool release` in src/
+dist/
