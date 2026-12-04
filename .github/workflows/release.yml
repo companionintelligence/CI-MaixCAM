@@ -1,0 +1,120 @@
+name: Release
+
+# Checks the sources, builds the app package and uploads it. With "dry run" unticked it also
+# attaches the zip to a DRAFT GitHub release described by its CHANGELOG.md entry. Publishing the
+# draft and uploading to MaixHub stay manual.
+#
+# Manual dispatch only. No repository secrets: the draft uses the run's own GITHUB_TOKEN, and
+# the app package is not signed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, X.Y.Z, as in src/app.yaml"
+        required: true
+        type: string
+      dry_run:
+        description: "Only build and check. Untick to create a draft GitHub release with the zip."
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: maixcam-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # The CPython that MaixPy runs on the device.
+          python-version: "3.11"
+      - name: Install requirements
+        run: pip install -r requirements.txt
+      - name: Compile every Python source
+        run: python -m compileall -q -f .
+      - name: Unit tests
+        run: python -m unittest discover tests
+      - name: Check the requested version and build the app package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/package_app.py --expect-version "$VERSION" --notes dist/release-notes.md
+      - name: Upload the app package
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-capture-maixcam
+          path: |
+            dist/*.zip
+            dist/release-notes.md
+          if-no-files-found: error
+      - name: Say what was and was not done
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          {
+            echo "## Companion Capture $VERSION"
+            echo
+            (cd dist && sha256sum -- *.zip) | sed 's/^/    /'
+            echo
+            echo "- Not signed: the app package carries no signature."
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "- Not published: this was a dry run. The zip is in this run's artifacts."
+            else
+              echo "- The draft-release job attaches the zip to a draft GitHub release."
+            fi
+            echo "- The MaixHub upload is manual."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  draft-release:
+    needs: build
+    if: inputs.dry_run == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: companion-capture-maixcam
+          path: dist
+      - name: Attach the zip to a new draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning::Not published: this run was given no GITHUB_TOKEN."
+            exit 0
+          fi
+          tag="v$VERSION"
+          file="dist/companion-capture-maixcam-$VERSION.zip"
+          # A draft has no tag yet, so look at releases and tags both. Never touch an existing one.
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')"
+          if grep -Fxq -- "$tag" <<<"$releases" || grep -Fxq -- "refs/tags/$tag" <<<"$refs"; then
+            echo "::error::$tag already exists as a tag or a release (drafts count). Bump the version, or delete the old draft."
+            exit 1
+          fi
+          {
+            cat dist/release-notes.md
+            echo
+            echo "---"
+            echo
+            echo "- Built from $GITHUB_SHA."
+            echo "- sha256: $(sha256sum "$file" | cut -d' ' -f1)"
+            echo "- Not installed or run on a MaixCAM by this workflow. Model files are not included."
+          } > notes.md
+          gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md
+          echo "Created draft release $tag. Nothing is public until it is published." >> "$GITHUB_STEP_SUMMARY"
