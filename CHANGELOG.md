@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `src/app.yaml`, the MaixPy app manifest, and `scripts/package_app.py`, which builds the app zip
+  after checking that the version agrees everywhere and that every import resolves.
+- Manually started GitHub workflows: CI (compile, tests, app zip) and Release (a dry run unless
+  asked to create a draft GitHub release with the zip).
+
+### Changed
+
+- The packaged zip keeps its files under `ci.companion_capture/`. The hand-built 1.2.0 zip had
+  them at the root.
+
 ## 1.2.0 - 2026-09-28
 
 Implements PROJECT_PLAN.MD steps 5-19: real on-device AI detectors,

@@ -64,6 +64,33 @@ unified event schema they all share, and
 [`docs/research-notes.md`](docs/research-notes.md) for how other
 MaixCAM/MaixPy projects handle running several NN models on one device.
 
+## Packaging and releasing
+
+`scripts/package_app.py` builds the app zip. It needs Python 3.10 or newer and nothing else:
+
+```bash
+python3 scripts/package_app.py   # writes dist/companion-capture-maixcam-<version>.zip
+```
+
+The zip holds `src/` and `LICENSE.md` under `ci.companion_capture/`, the layout MaixCDK's
+`maixtool release` writes. The script stops unless `src/app.yaml`, `app.version` in
+`src/utils/config.py`, the header of `src/main.py` and the newest release heading in
+`CHANGELOG.md` give the same version. It also stops on an import that neither the package, the
+standard library, the firmware's `maix` module nor `requirements.txt` provides.
+
+Both GitHub workflows are started by hand (Actions tab, or `gh workflow run`):
+
+| Workflow | What it does |
+|---|---|
+| CI | Compiles every Python file, runs the tests and uploads the app zip. |
+| Release, "dry run" ticked (default) | Runs the same checks for the version you type, then uploads the zip and its release notes. |
+| Release, "dry run" unticked | Also creates a **draft** GitHub release `vX.Y.Z` with the zip attached. It refuses a version whose tag or release already exists. |
+
+There are no secrets to add: the draft uses the run's own `GITHUB_TOKEN`, and the package is not
+signed. Publishing the draft and uploading to MaixHub stay manual. Install the zip on a device
+before publishing: its files sit in the app folder, while the hand-built 1.2.0 zip kept them at
+the root.
+
 ## Documentation
 
 - [`docs/user-guide.md`](docs/user-guide.md) - setup and day-to-day use
