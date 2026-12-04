@@ -19,6 +19,12 @@ class TestReleaseWorkflow(unittest.TestCase):
         self.assertIn(" --draft ", commands[0])
         self.assertIn(" --prerelease ", commands[0])
 
+    def test_a_draft_is_refused_from_any_branch_but_main(self):
+        self.assertRegex(
+            WORKFLOW,
+            r"if: inputs\.dry_run == false && github\.ref != 'refs/heads/main'\n +run: \|\n"
+            r' +echo "::error::Draft releases are cut from main only"\n +exit 1\n')
+
 
 if __name__ == "__main__":
     unittest.main()

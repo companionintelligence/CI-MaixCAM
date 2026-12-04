@@ -84,7 +84,7 @@ Both GitHub workflows are started by hand (Actions tab, or `gh workflow run`):
 |---|---|
 | CI | Compiles every Python file, runs the tests and uploads the app zip. |
 | Release, "dry run" ticked (default) | Runs the same checks for the version you type, then uploads the zip and its release notes. |
-| Release, "dry run" unticked | Also creates a **draft** GitHub pre-release `vX.Y.Z` with the zip attached. It refuses a version whose tag or release already exists. |
+| Release, "dry run" unticked, on `main` only | Also creates a **draft** GitHub pre-release `vX.Y.Z` with the zip attached. It refuses a version whose tag or release already exists. |
 
 There are no secrets to add: the draft uses the run's own `GITHUB_TOKEN`, and the package is not
 signed. Publishing the draft and uploading to MaixHub stay manual. Install the zip on a device
