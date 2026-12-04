@@ -42,7 +42,9 @@ class TestThisTree(TempDirTestCase):
 
     def test_zip_holds_the_sources_and_license_under_the_app_id(self):
         app_id = package_app.read_manifest(ROOT)["id"]
-        sources = {p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src").rglob("*.py")}
+        # `maixtool release` run inside src/ leaves src/dist/ behind; that is not a source.
+        sources = {p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src").rglob("*.py")
+                   if "dist" not in p.relative_to(ROOT / "src").parts}
         with zipfile.ZipFile(package_app.build(ROOT, self.temp_dir())) as archive:
             self.assertEqual(
                 set(archive.namelist()),
@@ -137,13 +139,13 @@ class TestRefusals(TempDirTestCase):
         with self.assertRaisesRegex(PackageError, r"no git.*\n  src/companion_config\.json$"):
             package_app.package_files(self.root)
 
-    def test_hidden_files_and_bytecode_stay_out(self):
-        src = self.root / "src"
-        (src / "__pycache__").mkdir()
-        for name in (".env", ".DS_Store", "__pycache__/main.cpython-311.pyc", "stray.pyc"):
-            (src / name).write_text("x")
+    def test_hidden_files_bytecode_and_maixtool_output_stay_out(self):
+        for name in (".env", ".DS_Store", "__pycache__/main.cpython-311.pyc", "stray.pyc",
+                     "dist/pack/ci.companion_capture/main.py"):
+            self.write(f"src/{name}", "x")
         names = [name for name, _ in package_app.package_files(self.root)]
-        self.assertEqual([n for n in names if n.startswith((".", "__pycache__")) or n.endswith(".pyc")], [])
+        self.assertEqual(
+            [n for n in names if n.startswith((".", "__pycache__", "dist")) or n.endswith(".pyc")], [])
 
 
 if __name__ == "__main__":
