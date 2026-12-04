@@ -5,20 +5,25 @@
 
 src/ is the MaixPy project root (src/app.yaml next to src/main.py). The zip has the layout
 `maixtool release` writes: everything under src/, plus LICENSE.md, in a folder named after the
-app id. Before writing it the script checks that
+app id. Hidden files, dist/ and bytecode stay out. Before writing it the script checks that
 
+* src/ holds nothing git does not track (in a copy without git: nothing but .py files and
+  app.yaml), because the zip gets published;
 * src/app.yaml, app.version in utils/config.py, the header of main.py and the newest release in
   CHANGELOG.md give the same version (the one passed to --expect-version, if any);
 * every import in the packaged code resolves to the package itself, the standard library, the
   `maix` firmware module or requirements.txt.
 
---notes writes that CHANGELOG.md entry to FILE. Python 3.10 or newer, standard library only.
+--notes writes that CHANGELOG.md entry to FILE. Python 3.10 or newer, standard library only
+(and git, in a git checkout).
 """
 
 import argparse
 import ast
 import hashlib
+import os
 import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -83,6 +88,33 @@ def changelog_entry(root, version):
     return match[0].rstrip() + "\n"
 
 
+def tracked_files(root):
+    """The paths git tracks under src/, or None when root is not a git checkout."""
+    if not (root / ".git").exists():
+        return None
+    # Ask about this checkout, whatever repository a calling git hook points at.
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "src"],
+                            capture_output=True, env=env)
+    if listed.returncode:
+        raise PackageError(f"git ls-files failed: {os.fsdecode(listed.stderr).strip()}")
+    return {os.fsdecode(name) for name in listed.stdout.split(b"\0") if name}
+
+
+def refuse_strays(root, names):
+    """A local config or log left under src/ must not travel with the app."""
+    tracked = tracked_files(root)
+    if tracked is None:
+        reason = "this copy has no git, so only .py files and app.yaml may be under src/"
+        strays = [name for name in names if not (name.endswith(".py") or name == "app.yaml")]
+    else:
+        reason = "git does not track these (`git add` what belongs to the app, move the rest away)"
+        strays = [name for name in names if f"src/{name}" not in tracked]
+    if strays:
+        raise PackageError(f"{reason}:" + "".join(f"\n  src/{name}" for name in sorted(strays)))
+
+
 def package_files(root):
     """(name inside the app folder, source path) for everything that ships."""
     src = root / "src"
@@ -92,8 +124,10 @@ def package_files(root):
         skipped = any(part.startswith(".") or part in ("__pycache__", "dist") for part in name.parts)
         if path.is_file() and not skipped and path.suffix not in (".pyc", ".pyo"):
             files.append((name.as_posix(), path))
-    if "main.py" not in {name for name, _ in files}:
+    names = [name for name, _ in files]
+    if "main.py" not in names:
         raise PackageError("src/main.py is missing")
+    refuse_strays(root, names)
     files.append(("LICENSE.md", root / "LICENSE.md"))
     return sorted(files)
 

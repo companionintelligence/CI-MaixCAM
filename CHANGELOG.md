@@ -5,7 +5,8 @@
 ### Added
 
 - `src/app.yaml`, the MaixPy app manifest, and `scripts/package_app.py`, which builds the app zip
-  after checking that the version agrees everywhere and that every import resolves.
+  after checking that the version agrees everywhere, that every import resolves and that `src/`
+  holds nothing git does not track.
 - Manually started GitHub workflows: CI (compile, tests, app zip) and Release (a dry run unless
   asked to create a draft GitHub pre-release with the zip).
 

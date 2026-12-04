@@ -6,6 +6,7 @@ Run with:  python3 -m unittest discover tests
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -76,6 +77,16 @@ class TestRefusals(TempDirTestCase):
         self.assertIn(old, text)
         path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def git(self, *args):
+        # Never the repository a calling git hook may point at: only the throwaway copy.
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, env=env)
+
     def test_another_requested_version(self):
         for expected in ("9.9.9", f"v{self.version}", ""):
             with self.assertRaisesRegex(PackageError, "but the sources say"):
@@ -105,6 +116,26 @@ class TestRefusals(TempDirTestCase):
             "ui/extra.py:2 imports utils.gone",
             "ui/extra.py:3 imports .missing",
         ])
+
+    def test_a_checkout_refuses_what_git_does_not_track(self):
+        self.git("init", "-q")
+        self.git("add", "-f", "src")
+        package_app.package_files(self.root)
+        self.write("src/companion_config.json", '{"network": {"api_key": "dummy"}}')
+        self.write("src/logs/session.jsonl", "{}")
+        self.write("src/local_notes.py", "")
+        self.write(".gitignore", "src/local_notes.py\n")  # ignored is not tracked either
+        with self.assertRaisesRegex(
+                PackageError,
+                r"git does not track.*\n  src/companion_config\.json\n  src/local_notes\.py"
+                r"\n  src/logs/session\.jsonl$"):
+            package_app.package_files(self.root)
+
+    def test_without_git_only_code_and_the_manifest_ship(self):
+        package_app.package_files(self.root)
+        self.write("src/companion_config.json", "{}")
+        with self.assertRaisesRegex(PackageError, r"no git.*\n  src/companion_config\.json$"):
+            package_app.package_files(self.root)
 
     def test_hidden_files_and_bytecode_stay_out(self):
         src = self.root / "src"

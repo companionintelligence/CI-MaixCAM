@@ -66,7 +66,7 @@ MaixCAM/MaixPy projects handle running several NN models on one device.
 
 ## Packaging and releasing
 
-`scripts/package_app.py` builds the app zip. It needs Python 3.10 or newer and nothing else:
+`scripts/package_app.py` builds the app zip. It needs Python 3.10 or newer, and git in a checkout:
 
 ```bash
 python3 scripts/package_app.py   # writes dist/companion-capture-maixcam-<version>.zip
@@ -77,6 +77,10 @@ The zip holds `src/` and `LICENSE.md` under `ci.companion_capture/`, the layout 
 `src/utils/config.py`, the header of `src/main.py` and the newest release heading in
 `CHANGELOG.md` give the same version. It also stops on an import that neither the package, the
 standard library, the firmware's `maix` module nor `requirements.txt` provides.
+
+The zip gets published, so a stray config or log under `src/` stops the script: in a git checkout
+every file there must be tracked, and in a copy without git only `.py` files and `app.yaml` may be
+there. Hidden files, `src/dist/` and bytecode are left out either way.
 
 Both GitHub workflows are started by hand (Actions tab, or `gh workflow run`):
 
