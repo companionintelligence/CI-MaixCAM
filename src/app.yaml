@@ -1,0 +1,14 @@
+# MaixPy app manifest for Companion Capture; src/ is the MaixPy project root.
+# scripts/package_app.py builds the release zip from it. Change the version here, in
+# utils/config.py (app.version), in main.py's header and in CHANGELOG.md together.
+id: ci.companion_capture
+name: Companion Capture
+version: 1.2.0
+author: Companion Intelligence
+icon: ""
+desc: On-device AI life-logging for MaixCAM (PolyForm Noncommercial 1.0.0)
+# For `maixtool release` run inside src/; the packager applies the same two rules.
+exclude:
+  - dist
+extra_include:
+  ../LICENSE.md: LICENSE.md

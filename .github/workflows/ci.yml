@@ -1,0 +1,46 @@
+name: CI
+
+# Manual dispatch only: run it from the Actions tab, or `gh workflow run ci.yml --ref <branch>`.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # The CPython that MaixPy runs on the device.
+          python-version: "3.11"
+      - name: Install requirements
+        run: pip install -r requirements.txt
+      - name: Compile every Python source
+        run: python -m compileall -q -f .
+      - name: Unit tests
+        run: python -m unittest discover tests
+
+  package:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build the app package
+        run: python scripts/package_app.py
+      - name: Upload the app package
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-capture-maixcam
+          path: dist/*.zip
+          if-no-files-found: error

@@ -129,5 +129,20 @@ class TestLoadMigration(ConfigTestCase):
         self.assertEqual(stored["network"]["endpoint_url"], "https://real.example/upload")
 
 
+class TestAppVersion(ConfigTestCase):
+    """app.version belongs to the installed code, never to the saved file"""
+
+    def test_a_file_saved_by_an_older_build_does_not_pin_the_version(self):
+        installed = Config(config_path=os.path.join(self.config_dir, 'fresh.json')).get('app.version')
+        self.write({"app": {"version": "0.0.1", "debug": True}})
+
+        config = Config(config_path=self.config_path)
+        self.assertEqual(config.get('app.version'), installed)
+        self.assertTrue(config.get('app.debug'), "other app settings still apply")
+
+        config.save_config()
+        self.assertEqual(self.read()["app"]["version"], installed)
+
+
 if __name__ == '__main__':
     unittest.main()
