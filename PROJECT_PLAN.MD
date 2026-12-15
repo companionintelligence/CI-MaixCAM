@@ -268,7 +268,7 @@ event shape every `src/ai/*.py` detector emits - see `docs/architecture.md`.
 - [x] 13.2 Implement SD card storage structure (`/sd/logs/`)
 - [x] 13.3 Add log file rotation based on capture sessions (one file per session; size-based rotation *within* a session is not implemented - see the code comment at `_check_storage_limits`)
 - [x] 13.4 Implement atomic file writing for data integrity (temp file + `os.rename`)
-- [x] 13.5 Create storage space monitoring and cleanup (keeps the 10 most recent session files)
+- [x] 13.5 Create storage space monitoring and cleanup (keeps the 10 most recent uploaded backups; never prunes pending sessions)
 - [x] 13.6 Add file naming convention with timestamps
 - [x] 13.7 Implement log file compression for storage efficiency (gzip on archive, after a successful CI-Server upload - see `NetworkUploader._move_uploaded_file`)
 - [x] 13.8 Add error handling for storage failures
@@ -376,4 +376,3 @@ documentation/tooling that can be prepared in advance is checked off.
 - [ ] 19.8 Collect performance metrics and user feedback (no device available)
 - [ ] 19.9 Address any critical issues found in deployment (nothing deployed yet)
 - [x] 19.10 Create maintenance schedule and update procedures (`docs/deployment.md`)
- 

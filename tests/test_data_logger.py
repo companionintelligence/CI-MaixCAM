@@ -111,5 +111,37 @@ class TestSessionIndex(DataLoggerTestCase):
         self.assertEqual(ids, {first_id, second_id})
 
 
+class TestStorageCleanup(DataLoggerTestCase):
+
+    def test_cleanup_preserves_every_pending_session(self):
+        pending = []
+        for index in range(12):
+            path = os.path.join(self.storage_dir, f"session_{index:02}.json")
+            with open(path, "w") as f:
+                json.dump({"events": []}, f)
+            pending.append(path)
+
+        self.data_logger._cleanup_old_files()
+
+        self.assertTrue(all(os.path.exists(path) for path in pending))
+
+    def test_cleanup_prunes_only_uploaded_backups(self):
+        uploaded = os.path.join(self.storage_dir, "uploaded")
+        os.makedirs(uploaded)
+        backups = []
+        for index in range(12):
+            path = os.path.join(uploaded, f"session_{index:02}.json.gz")
+            with open(path, "wb") as f:
+                f.write(b"backup")
+            os.utime(path, (index, index))
+            backups.append(path)
+
+        self.data_logger._cleanup_old_files()
+
+        self.assertFalse(os.path.exists(backups[0]))
+        self.assertFalse(os.path.exists(backups[1]))
+        self.assertTrue(all(os.path.exists(path) for path in backups[2:]))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -54,9 +54,9 @@ no server of its own) - health is read from the running app's own state:
   `/sd/companion_config.json` and `storage.base_path` (default `/sd/logs`)
   together; the config alone doesn't recreate historical sessions.
 - Already-uploaded sessions are archived (gzip-compressed by default)
-  under `<base_path>/uploaded/` rather than deleted, so a device can be
-  re-flashed without losing that history as long as the SD card itself
-  survives.
+  under `<base_path>/uploaded/`. With cleanup enabled, the 10 newest
+  backups are retained; CI-Server is the durable copy of older synced
+  sessions.
 - CI-Server is the durable copy of anything successfully synced - a lost
   or corrupted SD card only loses sessions that were never uploaded (check
   `network.upload_enabled` was on, and `NetworkUploader.get_upload_stats()`

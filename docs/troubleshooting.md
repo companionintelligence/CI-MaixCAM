@@ -34,13 +34,13 @@
 
 ## Storage filling up
 
-- `storage.max_storage_usage_percent` and the automatic 10-most-recent-file
-  retention in `DataLogger._cleanup_old_files()` bound how much local
-  storage capture sessions use.
+- Pending session files in `<base_path>/` are retained until the server
+  acknowledges every event. Check free SD card space during a long outage;
+  `storage.max_storage_usage_percent` is not currently enforced.
 - Already-uploaded sessions are archived under `<base_path>/uploaded/`,
-  gzip-compressed by default (`storage.compression_enabled`) - safe to
-  delete manually once you've confirmed they're in CI-Server, since
-  nothing on-device reads that folder back.
+  gzip-compressed by default (`storage.compression_enabled`). Automatic
+  cleanup keeps the 10 newest backups there. They can also be deleted
+  manually once you've confirmed they're in CI-Server.
 
 ## The device seems to be throttling itself
 

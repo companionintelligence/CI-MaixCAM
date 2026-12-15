@@ -74,11 +74,12 @@ def build_capture_event(event, device_id, source_system=SOURCE_SYSTEM):
 class NetworkUploader:
     """Uploads locally logged AI events to CI-Server's /v1 ingest plane"""
 
-    def __init__(self, config):
+    def __init__(self, config, active_session_path_provider=None):
         """Initialize network uploader"""
         self.config = config
         self.network_config = config.get_network_config()
         self.storage_config = config.get_storage_config()
+        self.active_session_path_provider = active_session_path_provider
 
         # Upload configuration
         self.enabled = self.network_config.get("upload_enabled", False)
@@ -94,6 +95,8 @@ class NetworkUploader:
 
         # Upload queue and threading
         self.upload_queue = Queue()
+        self.queued_files = set()
+        self.queue_lock = threading.Lock()
         self.upload_thread = None
         self.running = False
         
@@ -121,7 +124,14 @@ class NetworkUploader:
         if not self.enabled:
             logger.info("Upload disabled, not starting thread")
             return
+
+        if not self.endpoint_url:
+            logger.info("Upload endpoint not configured, not starting thread")
+            return
         
+        # Session files are the durable outbox. A fresh process must recover
+        # both completed sessions and a session left open by a prior crash.
+        self._queue_existing_sessions()
         self.running = True
         self.upload_thread = threading.Thread(target=self._upload_worker, daemon=True)
         self.upload_thread.start()
@@ -140,19 +150,52 @@ class NetworkUploader:
         logger.info("Upload thread stopped")
     
     def queue_file_for_upload(self, file_path):
-        """Queue a log file for upload"""
+        """Queue a log file; the file remains on disk until acknowledged"""
         if not self.enabled:
             return
         
-        if not os.path.exists(file_path):
+        file_path = os.path.abspath(file_path)
+        if not os.path.isfile(file_path):
             logger.error(f"File not found for upload: {file_path}")
             return
         
+        with self.queue_lock:
+            if file_path in self.queued_files:
+                return
+            try:
+                self.upload_queue.put(file_path, block=False)
+                self.queued_files.add(file_path)
+                logger.debug(f"Queued file for upload: {file_path}")
+            except Exception as e:
+                logger.error(f"Failed to queue file: {e}")
+
+    def _queue_existing_sessions(self):
+        """Recover pending session files on startup or after enabling upload"""
+        base_path = self.storage_config.get("base_path", "/sd/logs")
         try:
-            self.upload_queue.put(file_path, block=False)
-            logger.debug(f"Queued file for upload: {file_path}")
+            active_path = (
+                self.active_session_path_provider()
+                if self.active_session_path_provider else None
+            )
         except Exception as e:
-            logger.error(f"Failed to queue file: {e}")
+            logger.error(f"Failed to identify active session during scan: {e}")
+            return
+        if active_path:
+            active_path = os.path.abspath(active_path)
+
+        try:
+            filenames = sorted(os.listdir(base_path))
+        except FileNotFoundError:
+            return
+        except Exception as e:
+            logger.error(f"Failed to scan pending sessions: {e}")
+            return
+
+        for filename in filenames:
+            if filename.startswith("session_") and filename.endswith(".json"):
+                file_path = os.path.abspath(os.path.join(base_path, filename))
+                if file_path != active_path:
+                    self.queue_file_for_upload(file_path)
     
     def _upload_worker(self):
         """Background worker thread for uploads"""
@@ -189,6 +232,8 @@ class NetworkUploader:
                     files_to_upload.append(file_path)
                 else:
                     logger.warning(f"File no longer exists: {file_path}")
+                    with self.queue_lock:
+                        self.queued_files.discard(file_path)
             except Empty:
                 break
         
@@ -205,12 +250,18 @@ class NetworkUploader:
             
             if success:
                 self.upload_stats["successful_uploads"] += 1
-                # Move to uploaded folder
-                self._move_uploaded_file(file_path)
+                # Only an accepted ingest receipt lets us archive the outbox
+                # file. If archiving fails, retry the idempotent POST later.
+                if self._move_uploaded_file(file_path):
+                    with self.queue_lock:
+                        self.queued_files.discard(file_path)
+                else:
+                    self.upload_queue.put(file_path)
             else:
                 self.upload_stats["failed_uploads"] += 1
-                # Re-queue for retry (with backoff)
-                # For now, just log the failure
+                # A bounded attempt is not a final disposition. Keep the
+                # session on disk and retry on a later upload cycle.
+                self.upload_queue.put(file_path)
                 logger.error(f"Failed to upload file: {file_path}")
             
             self.upload_stats["total_uploads"] += 1
@@ -254,7 +305,7 @@ class NetworkUploader:
             headers["x-api-key"] = self.api_key
         return headers
 
-    def _post_with_fallback(self, paths, json_body):
+    def _post_with_fallback(self, paths, json_body, expected_events=None):
         """POST to the first of `paths` that resolves; try the next only on a 404
 
         Mirrors CI-Capture's own bare-path-then-/api-prefixed probing, since
@@ -278,7 +329,10 @@ class NetworkUploader:
                 continue
 
             if response.ok:
-                return True
+                if expected_events is None or self._accepted_events_receipt(response, expected_events):
+                    return True
+                error = "ingest response did not acknowledge every event"
+                break
 
             error = f"HTTP {response.status_code}: {response.text[:200]}"
             break
@@ -286,12 +340,49 @@ class NetworkUploader:
         logger.error(f"POST to {self.endpoint_url} {paths} failed: {error}")
         return False
 
+    def _accepted_events_receipt(self, response, expected_events):
+        """Accept a file only when every event was ingested or deduplicated"""
+        try:
+            receipt = response.json()
+        except (ValueError, TypeError) as e:
+            logger.error(f"Invalid events ingest receipt: {e}")
+            return False
+
+        if not isinstance(receipt, dict):
+            logger.error("Invalid events ingest receipt: expected an object")
+            return False
+
+        ingested = receipt.get("ingested")
+        duplicate = receipt.get("duplicate")
+        rejected = receipt.get("rejected")
+        if (
+            not isinstance(ingested, int) or isinstance(ingested, bool)
+            or not isinstance(duplicate, int) or isinstance(duplicate, bool)
+            or ingested < 0 or duplicate < 0 or not isinstance(rejected, list)
+        ):
+            logger.error("Invalid events ingest receipt: missing or invalid counts")
+            return False
+
+        if rejected:
+            logger.error(f"Events ingest rejected {len(rejected)} record(s): {str(rejected)[:200]}")
+            return False
+
+        if ingested + duplicate != expected_events:
+            logger.error(
+                f"Events ingest acknowledged {ingested + duplicate} of {expected_events} record(s)"
+            )
+            return False
+
+        return True
+
     def _post_events(self, capture_events):
         """POST a batch of CaptureEvents as CI-Server's {"events": [...]} envelope"""
         if not self.endpoint_url:
             logger.error("No endpoint URL configured")
             return False
-        return self._post_with_fallback(EVENTS_PATHS, {"events": capture_events})
+        return self._post_with_fallback(
+            EVENTS_PATHS, {"events": capture_events}, expected_events=len(capture_events)
+        )
 
     def _call_ingest_finish(self):
         """Best-effort nudge for CI-Server's enrichment/search-index sweep
@@ -329,9 +420,11 @@ class NetworkUploader:
                 os.rename(file_path, uploaded_path)
 
             logger.debug(f"Moved uploaded file to: {uploaded_path}")
+            return True
 
         except Exception as e:
             logger.error(f"Failed to move uploaded file: {e}")
+            return False
     
     def get_upload_stats(self):
         """Get upload statistics"""
@@ -363,6 +456,8 @@ class NetworkUploader:
         self.config.save_config()
 
         logger.info(f"Upload endpoint set to: {self.endpoint_url}")
+        if self.enabled and not self.running:
+            self.start()
     
     def cleanup(self):
         """Clean up uploader resources"""
