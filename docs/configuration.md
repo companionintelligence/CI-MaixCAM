@@ -66,7 +66,7 @@ via constructor kwargs it stays a documented no-op.
 | `max_log_size_mb` | `100` | Logged only, not yet enforced (no rotation) |
 | `rotation_interval_hours` | `24` | Not currently read anywhere |
 | `compression_enabled` | `true` | Gzip already-uploaded session files when archiving |
-| `cleanup_old_files` | `true` | Keep only the 10 most recent session files |
+| `cleanup_old_files` | `true` | Keep the 10 most recent uploaded backups; never remove pending session files |
 | `max_storage_usage_percent` | `80` | Not currently enforced |
 
 ## `network`

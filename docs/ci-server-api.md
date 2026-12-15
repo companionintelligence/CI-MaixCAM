@@ -29,6 +29,12 @@ an `/api` proxy prefix and some don't:
   fatal - CI-Server runs the same enrichment/search-index sweep on its own
   ~60s later regardless).
 
+The events response must contain `{"ingested": N, "duplicate": M, "rejected": []}`
+with `N + M` equal to the number sent. A successful HTTP status with rejected
+records or incomplete counts leaves the session file pending for a later
+retry. The stable source IDs make those retries safe when some records were
+already accepted. Pending session files are scanned again when upload starts.
+
 ## The CaptureEvent wire shape
 
 One entry in the `events` array per detection event this device logged:

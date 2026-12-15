@@ -24,10 +24,16 @@ from network.uploader import NetworkUploader, build_capture_event  # noqa: E402
 
 
 class FakeResponse:
-    def __init__(self, status_code, text=""):
+    def __init__(self, status_code, text="", json_data=None):
         self.status_code = status_code
         self.text = text
         self.ok = 200 <= status_code < 400
+        self.json_data = json_data
+
+    def json(self):
+        if self.json_data is None:
+            raise ValueError("no JSON body")
+        return self.json_data
 
 
 class TestBuildCaptureEvent(unittest.TestCase):
@@ -79,6 +85,9 @@ class UploaderTestCase(unittest.TestCase):
         self.config_dir = tempfile.mkdtemp()
         config_path = os.path.join(self.config_dir, 'companion_config.json')
         self.config = Config(config_path=config_path)
+        self.storage_dir = os.path.join(self.config_dir, 'logs')
+        os.makedirs(self.storage_dir)
+        self.config.set("storage.base_path", self.storage_dir)
         self.config.set("network.endpoint_url", "https://ci-server.example")
         self.config.set("network.api_key", "test-api-key")
         self.config.set("network.retry_attempts", 1)
@@ -132,7 +141,7 @@ class TestPostWithFallback(UploaderTestCase):
 class TestUploadSingleFile(UploaderTestCase):
 
     def _write_session(self, events):
-        session_file = os.path.join(self.config_dir, "session_test.json")
+        session_file = os.path.join(self.storage_dir, "session_test.json")
         with open(session_file, "w") as f:
             json.dump({"session_id": "s1", "events": events}, f)
         return session_file
@@ -143,7 +152,9 @@ class TestUploadSingleFile(UploaderTestCase):
             {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
              "type": "object_detection", "model": "Object Classification", "data": {}},
         ])
-        mock_post.return_value = FakeResponse(200)
+        mock_post.return_value = FakeResponse(
+            200, json_data={"ingested": 1, "duplicate": 0, "rejected": []}
+        )
 
         self.assertTrue(self.uploader._upload_single_file(session_file))
 
@@ -167,12 +178,195 @@ class TestUploadSingleFile(UploaderTestCase):
 
         self.assertFalse(self.uploader._upload_single_file(session_file))
 
+    @patch("network.uploader.requests.post")
+    def test_200_with_rejected_records_stays_pending_and_retries(self, mock_post):
+        session_file = self._write_session([
+            {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
+             "type": "object_detection", "data": {}},
+        ])
+        mock_post.return_value = FakeResponse(
+            200, json_data={
+                "ingested": 0, "duplicate": 0,
+                "rejected": [{"index": 0, "reason": "database unavailable"}],
+            }
+        )
+        self.uploader.enabled = True
+        self.uploader.queue_file_for_upload(session_file)
+
+        self.uploader._process_upload_queue()
+
+        self.assertTrue(os.path.exists(session_file))
+        self.assertEqual(self.uploader.upload_queue.get_nowait(), session_file)
+        self.assertEqual(self.uploader.upload_stats["failed_uploads"], 1)
+        mock_post.assert_called_once()
+
+    @patch("network.uploader.requests.post")
+    def test_rejected_file_is_retried_then_archived_on_duplicate_receipt(self, mock_post):
+        session_file = self._write_session([
+            {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
+             "type": "object_detection", "data": {}},
+        ])
+        mock_post.side_effect = [
+            FakeResponse(200, json_data={
+                "ingested": 0, "duplicate": 0,
+                "rejected": [{"index": 0, "reason": "temporary database failure"}],
+            }),
+            FakeResponse(200, json_data={"ingested": 0, "duplicate": 1, "rejected": []}),
+            FakeResponse(200),  # ingest/finish
+        ]
+        self.uploader.enabled = True
+        self.uploader.queue_file_for_upload(session_file)
+
+        self.uploader._process_upload_queue()
+        self.assertTrue(os.path.exists(session_file))
+        self.uploader._process_upload_queue()
+
+        self.assertFalse(os.path.exists(session_file))
+        self.assertEqual(self.uploader.upload_queue.qsize(), 0)
+        self.assertEqual(self.uploader.upload_stats["failed_uploads"], 1)
+        self.assertEqual(self.uploader.upload_stats["successful_uploads"], 1)
+
+    @patch("network.uploader.requests.post")
+    def test_missing_acknowledgement_count_stays_pending(self, mock_post):
+        session_file = self._write_session([
+            {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
+             "type": "object_detection", "data": {}},
+        ])
+        mock_post.return_value = FakeResponse(
+            200, json_data={"ingested": 0, "duplicate": 0, "rejected": []}
+        )
+        self.uploader.enabled = True
+        self.uploader.queue_file_for_upload(session_file)
+
+        self.uploader._process_upload_queue()
+
+        self.assertTrue(os.path.exists(session_file))
+        self.assertEqual(self.uploader.upload_queue.get_nowait(), session_file)
+
+    @patch("network.uploader.requests.post")
+    def test_200_without_a_receipt_stays_pending(self, mock_post):
+        session_file = self._write_session([
+            {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
+             "type": "object_detection", "data": {}},
+        ])
+        mock_post.return_value = FakeResponse(200)
+        self.uploader.enabled = True
+        self.uploader.queue_file_for_upload(session_file)
+
+        self.uploader._process_upload_queue()
+
+        self.assertTrue(os.path.exists(session_file))
+        self.assertEqual(self.uploader.upload_queue.get_nowait(), session_file)
+
+    @patch("network.uploader.requests.post")
+    def test_duplicate_acknowledgement_archives_the_file(self, mock_post):
+        session_file = self._write_session([
+            {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
+             "type": "object_detection", "data": {}},
+        ])
+        mock_post.return_value = FakeResponse(
+            200, json_data={"ingested": 0, "duplicate": 1, "rejected": []}
+        )
+
+        self.uploader._upload_files([session_file])
+
+        self.assertFalse(os.path.exists(session_file))
+        self.assertTrue(os.path.exists(os.path.join(
+            self.storage_dir, "uploaded", "session_test.json.gz"
+        )))
+
+    @patch("network.uploader.requests.post")
+    def test_archive_failure_keeps_the_file_queued(self, mock_post):
+        session_file = self._write_session([
+            {"event_id": "evt-1", "timestamp": "2026-09-27T12:00:00+00:00",
+             "type": "object_detection", "data": {}},
+        ])
+        mock_post.return_value = FakeResponse(
+            200, json_data={"ingested": 1, "duplicate": 0, "rejected": []}
+        )
+        self.uploader.enabled = True
+        self.uploader.queue_file_for_upload(session_file)
+
+        with patch.object(self.uploader, "_move_uploaded_file", return_value=False):
+            self.uploader._process_upload_queue()
+
+        self.assertTrue(os.path.exists(session_file))
+        self.assertEqual(self.uploader.upload_queue.get_nowait(), session_file)
+
+
+class TestOutboxRecovery(UploaderTestCase):
+
+    def test_start_recovers_existing_sessions_without_archived_files(self):
+        pending = os.path.join(self.storage_dir, "session_pending.json")
+        crashed = os.path.join(self.storage_dir, "session_crashed.json")
+        for path in (pending, crashed):
+            with open(path, "w") as f:
+                json.dump({"events": []}, f)
+        uploaded = os.path.join(self.storage_dir, "uploaded")
+        os.makedirs(uploaded)
+        with open(os.path.join(uploaded, "session_old.json.gz"), "wb") as f:
+            f.write(b"backup")
+
+        self.uploader.enabled = True
+        with patch("network.uploader.threading.Thread") as thread:
+            self.uploader.start()
+            thread.assert_called_once()
+            thread.return_value.start.assert_called_once()
+
+        self.assertEqual(self.uploader.upload_queue.qsize(), 2)
+        self.assertEqual(self.uploader.queued_files, {pending, crashed})
+        self.uploader.stop()
+
+    def test_start_skips_the_currently_active_session(self):
+        pending = os.path.join(self.storage_dir, "session_pending.json")
+        active = os.path.join(self.storage_dir, "session_active.json")
+        for path in (pending, active):
+            with open(path, "w") as f:
+                json.dump({"events": []}, f)
+
+        self.uploader.active_session_path_provider = lambda: active
+        self.uploader.enabled = True
+        with patch("network.uploader.threading.Thread"):
+            self.uploader.start()
+
+        self.assertEqual(self.uploader.queued_files, {pending})
+        self.uploader.stop()
+
+    def test_start_does_not_queue_the_same_file_twice(self):
+        pending = os.path.join(self.storage_dir, "session_pending.json")
+        with open(pending, "w") as f:
+            json.dump({"events": []}, f)
+        self.uploader.enabled = True
+        self.uploader.queue_file_for_upload(pending)
+
+        with patch("network.uploader.threading.Thread"):
+            self.uploader.start()
+
+        self.assertEqual(self.uploader.upload_queue.qsize(), 1)
+        self.uploader.stop()
+
+    def test_setting_endpoint_starts_recovery_after_configuration(self):
+        pending = os.path.join(self.storage_dir, "session_pending.json")
+        with open(pending, "w") as f:
+            json.dump({"events": []}, f)
+        self.uploader.enabled = True
+        self.uploader.endpoint_url = ""
+
+        with patch("network.uploader.threading.Thread") as thread:
+            self.uploader.start()
+            thread.assert_not_called()
+            self.uploader.set_endpoint("https://ci-server.example", "test-api-key")
+            thread.assert_called_once()
+
+        self.assertEqual(self.uploader.queued_files, {pending})
+        self.uploader.stop()
+
 
 class TestMoveUploadedFile(UploaderTestCase):
     """Archiving after a successful upload (PROJECT_PLAN.MD 13.7)"""
 
     def _write_plain_file(self, content=b'{"events": []}'):
-        path = os.path.join(self.config_dir, "session_test.json")
+        path = os.path.join(self.storage_dir, "session_test.json")
         with open(path, "wb") as f:
             f.write(content)
         return path
@@ -183,7 +377,7 @@ class TestMoveUploadedFile(UploaderTestCase):
         self.uploader._move_uploaded_file(session_file)
 
         self.assertFalse(os.path.exists(session_file))
-        uploaded_path = os.path.join(self.config_dir, "uploaded", "session_test.json.gz")
+        uploaded_path = os.path.join(self.storage_dir, "uploaded", "session_test.json.gz")
         self.assertTrue(os.path.exists(uploaded_path))
         with gzip.open(uploaded_path, "rb") as f:
             self.assertEqual(f.read(), b'{"events": [1, 2, 3]}')
@@ -196,7 +390,7 @@ class TestMoveUploadedFile(UploaderTestCase):
         self.uploader._move_uploaded_file(session_file)
 
         self.assertFalse(os.path.exists(session_file))
-        uploaded_path = os.path.join(self.config_dir, "uploaded", "session_test.json")
+        uploaded_path = os.path.join(self.storage_dir, "uploaded", "session_test.json")
         self.assertTrue(os.path.exists(uploaded_path))
 
 

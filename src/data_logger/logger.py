@@ -302,34 +302,28 @@ class DataLogger:
             logger.error(f"Error checking storage limits: {e}")
     
     def _cleanup_old_files(self):
-        """Clean up old log files if needed"""
+        """Prune uploaded backups, never session files still awaiting ingest"""
         if not self.storage_config.get("cleanup_old_files", True):
             return
         
         try:
-            # Get all log files
+            uploaded_dir = os.path.join(self.base_path, "uploaded")
+            if not os.path.isdir(uploaded_dir):
+                return
+
             log_files = []
-            for filename in os.listdir(self.base_path):
-                if filename.startswith("session_") and filename.endswith(".json"):
-                    filepath = os.path.join(self.base_path, filename)
+            for filename in os.listdir(uploaded_dir):
+                if filename.startswith("session_") and (
+                    filename.endswith(".json") or filename.endswith(".json.gz")
+                ):
+                    filepath = os.path.join(uploaded_dir, filename)
                     file_stat = os.stat(filepath)
                     log_files.append((filepath, file_stat.st_mtime))
             
-            # Sort by modification time (oldest first)
             log_files.sort(key=lambda x: x[1])
-            
-            # Calculate total storage usage
-            total_size = sum(os.path.getsize(f[0]) for f in log_files)
-            max_storage = self.storage_config.get("max_storage_usage_percent", 80)
-            
-            # Get available space (simplified check)
-            # In real implementation, would check actual filesystem usage
-            if len(log_files) > 10:  # Simple cleanup: keep only 10 most recent files
-                files_to_delete = log_files[:-10]
-                for filepath, _ in files_to_delete:
-                    if filepath != self.current_session_file:  # Don't delete current session
-                        os.remove(filepath)
-                        logger.info(f"Deleted old log file: {filepath}")
+            for filepath, _ in log_files[:-10]:
+                os.remove(filepath)
+                logger.info(f"Deleted uploaded backup: {filepath}")
             
         except Exception as e:
             logger.error(f"Error during cleanup: {e}")

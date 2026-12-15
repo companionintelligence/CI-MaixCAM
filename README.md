@@ -49,8 +49,10 @@ device at a server by setting, in its config file (`/sd/companion_config.json`):
 - `network.api_key` - a CI-Server API key with `capture` write scope for this device
 - `network.upload_enabled` - `true` to turn syncing on
 
-Uploads are skipped while Wi-Fi is disconnected and retried with backoff; nothing is
-deleted locally until a batch is confirmed uploaded. See
+Uploads are skipped while Wi-Fi is disconnected and retried with backoff. Pending
+session files are recovered on restart and remain on the SD card until every
+event is acknowledged as ingested or duplicate. Monitor free SD card space
+while a device is offline for long periods. See
 [`docs/ci-server-api.md`](docs/ci-server-api.md) for the wire format.
 
 ## AI detection

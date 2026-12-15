@@ -344,7 +344,10 @@ class CompanionCaptureApp:
         """Initialize the CI-Server uploader for logged AI events"""
         try:
             log_info("Initializing Network Uploader...")
-            self.network_uploader = NetworkUploader(self.config)
+            self.network_uploader = NetworkUploader(
+                self.config,
+                active_session_path_provider=lambda: self.data_logger.current_session_file,
+            )
             log_info("Network Uploader initialized successfully")
 
         except Exception as e:
