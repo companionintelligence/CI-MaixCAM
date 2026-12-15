@@ -12,7 +12,7 @@ This is the main application that orchestrates all components:
 
 Author: Companion Intelligence
 Date: July 14, 2025
-Version: 1.2.0
+Version: 1.2.1
 """
 
 import sys

@@ -3,7 +3,7 @@
 # utils/config.py (app.version), in main.py's header and in CHANGELOG.md together.
 id: ci.companion_capture
 name: Companion Capture
-version: 1.2.0
+version: 1.2.1
 author: Companion Intelligence
 icon: ""
 desc: On-device AI life-logging for MaixCAM (PolyForm Noncommercial 1.0.0)

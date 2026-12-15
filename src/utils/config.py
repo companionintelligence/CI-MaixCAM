@@ -42,7 +42,7 @@ class Config:
         return {
             "app": {
                 "name": "Companion Capture",
-                "version": "1.2.0",
+                "version": "1.2.1",
                 "debug": False,
                 "log_level": "INFO"
             },

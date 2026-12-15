@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.1 - 2026-12-14
+
 ### Added
 
 - `src/app.yaml`, the MaixPy app manifest, and `scripts/package_app.py`, which builds the app zip
@@ -19,6 +21,9 @@
 
 - An upgraded device no longer keeps stamping sessions with the version that first saved its
   config file: `app.version` now comes from the installed app.
+- Pending sessions are recovered from the SD card after restart and retried after upload failures.
+  Partial or rejected server receipts no longer mark a session uploaded, and retention removes
+  only archived backups.
 
 ## 1.2.0 - 2026-09-28
 
